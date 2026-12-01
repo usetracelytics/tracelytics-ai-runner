@@ -1,0 +1,65 @@
+# Reference Job for one AI run. Not applied by hand in normal use: the api is meant to create one Job per
+# issue. Note: api's JobDispatcherService still uses `docker run`, so it has to be changed to create this Job
+# through the Kubernetes API (and the api ServiceAccount given RBAC to create jobs) before this is wired up.
+#
+# Manual test:
+#   sed 's/ISSUE_UUID/<issue id>/' job.example.yaml | kubectl create -f -
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: tracelytics-ai-runner-
+  namespace: tracelytics
+  labels:
+    app: tracelytics-ai-runner
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: tracelytics-ai-runner
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ai-runner
+          image: ghcr.io/usetracelytics/tracelytics-ai-runner:0.1.0
+          env:
+            - name: MODE
+              value: rca # or remediation
+            - name: ISSUE_ID
+              value: ISSUE_UUID
+            - name: REPO_FULL_NAME
+              value: owner/repo
+            - name: GITHUB_INSTALLATION_ID
+              value: "0"
+            - name: API_ENDPOINT
+              value: http://tracelytics-api.tracelytics.svc.cluster.local
+            - name: GITHUB_PRIVATE_KEY_PATH
+              value: /var/run/secrets/github-app/private-key.pem
+            - name: AI_API_KEY
+              valueFrom: {secretKeyRef: {name: tracelytics-api-secrets, key: AI_API_KEY}}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: github-app
+              mountPath: /var/run/secrets/github-app
+              readOnly: true
+      volumes:
+        - name: github-app
+          secret:
+            secretName: tracelytics-github-app

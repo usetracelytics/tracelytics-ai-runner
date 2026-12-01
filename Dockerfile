@@ -1,20 +1,18 @@
-# Multi-stage Dockerfile for tracelytics-ai-runner
-# Stage 1: Build Go Binary
-FROM golang:1.22-alpine AS builder
+# Tracelytics AI runner: one-shot job per issue (MODE=rca | remediation), started as a Kubernetes Job.
+# Build: docker build -t tracelytics-ai-runner .
 
-WORKDIR /app
+FROM golang:1.25-alpine AS build
+WORKDIR /src
 COPY go.mod go.sum* ./
 RUN go mod download
-
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o ai-runner main.go
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/ai-runner .
 
-# Stage 2: Minimal Execution Image with Git CLI
-FROM alpine:3.19
-
-RUN apk add --no-cache git ca-certificates tzdata
-
-WORKDIR /app
-COPY --from=builder /app/ai-runner /app/ai-runner
-
-ENTRYPOINT ["/app/ai-runner"]
+# git is needed to clone the target repository and push remediation branches.
+FROM alpine:3.22
+RUN apk add --no-cache git ca-certificates tzdata \
+ && adduser -D -u 10001 -h /home/runner runner
+COPY --from=build /out/ai-runner /usr/local/bin/ai-runner
+USER 10001:10001
+WORKDIR /home/runner
+ENTRYPOINT ["/usr/local/bin/ai-runner"]
